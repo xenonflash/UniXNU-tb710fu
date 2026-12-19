@@ -744,10 +744,12 @@ int apple80211(bool set, apple80211req &rq) {
   case kOpMode: return answer_value(rq, 1);   // station
   case kAuthType: w[0] = 1; w[1] = 1; w[2] = gKeyed ? 0x10 : 0; w[3] = 0; return copy_out(rq, w, 16);   // {version, lower: open system, upper: WPA2 personal, extension}
   case kPowerSave: return answer_value(rq, 0);
-  case kCardCaps: {   // a bitmap, bit n in byte n / 8: AES, AES-CCM, power management, short slot and preamble, WPA2, WME, short guard interval at 20 MHz
-    // and 46: the end of a scan is reported by the scan-done event. The framework's scan (IO80211 26C5035r, Apple80211Scan) waits for
-    // that event, up to 20 s, only with this bit; without it the results are read the moment the request returns, before the radio scanned.
-    static const uint8_t has[] = { 2, 3, 6, 9, 10, 14, 17, 19, 46 };
+  case kCardCaps: {   // a bitmap, bit n in byte n / 8: TKIP, AES, AES-CCM, power management, short slot and preamble, TKIP MIC, WPA2, WME,
+    // short guard interval at 20 MHz and 46: the end of a scan is reported by the scan-done event. The framework's scan (IO80211 26C5035r,
+    // Apple80211Scan) waits for that event, up to 20 s, only with this bit; without it the results are read the moment the request returns,
+    // before the radio scanned. TKIP and TKIP MIC (1, 12): a WPA/WPA2 mixed network with a TKIP group cipher is otherwise refused by
+    // airportd before it asks to join (Apple80211Associate2 error -3903); the pairwise cipher stays CCMP and TKIP is used for group keys only.
+    static const uint8_t has[] = { 1, 2, 3, 6, 9, 10, 12, 14, 17, 19, 46 };
     for (uint8_t b : has) out.raw[b / 8] |= static_cast<uint8_t>(1u << (b % 8));
     return answer_bytes(rq, out.raw, 12); }
   case kPhyMode: w[0] = 1; w[1] = 0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x20 | 0x40; w[2] = st.state == NW_STA_UP ? 0x8 : 0; return copy_out(rq, w, 12);
