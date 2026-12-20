@@ -105,8 +105,24 @@ void survey()
 }
 }
 
-class Tb710fuBattery : public IOPMPowerSource {
-    OSDeclareDefaultStructors(Tb710fuBattery)
+// macOS 27's powerd keeps battery health per pack: it looks up the "AppleSmartBattery" power source, reads the
+// serial and BatteryData of its AppleSmartBatteryPack child (one AppleSmartBatteryBank below it), and without a pack
+// fails "Failed to create persistent storage (status=0xe00002d8)". The class names are the lookup keys; Apple's
+// AppleSmartBatteryManager, which owns them on a Mac, attaches to the SMC keys endpoint and is not loaded here.
+class AppleSmartBatteryPack : public IOService {
+    OSDeclareDefaultStructors(AppleSmartBatteryPack)
+};
+OSDefineMetaClassAndStructors(AppleSmartBatteryPack, IOService)
+
+class AppleSmartBatteryBank : public IOService {
+    OSDeclareDefaultStructors(AppleSmartBatteryBank)
+};
+OSDefineMetaClassAndStructors(AppleSmartBatteryBank, IOService)
+
+class AppleSmartBattery : public IOPMPowerSource {
+    OSDeclareDefaultStructors(AppleSmartBattery)
+    AppleSmartBatteryPack *pack = nullptr;
+    AppleSmartBatteryBank *bank = nullptr;
     IOWorkLoop *loop = nullptr;
     IOTimerEventSource *request = nullptr, *refresh = nullptr;
     IOTimerEventSource *ucsiTimer = nullptr;
@@ -126,7 +142,7 @@ class Tb710fuBattery : public IOPMPowerSource {
     Tb710fuPowerLink *link = nullptr;
 
     static void linkState(void *context, int up) {
-        Tb710fuBattery *self = static_cast<Tb710fuBattery *>(context);
+        AppleSmartBattery *self = static_cast<AppleSmartBattery *>(context);
         if (!up) {
             IOSimpleLockLock(self->ringLock);
             self->ringHead = self->ringCount = 0;
@@ -138,7 +154,7 @@ class Tb710fuBattery : public IOPMPowerSource {
         self->inbox->interruptOccurred(nullptr, nullptr, 0);
     }
     static void linkReceive(void *context, const uint8_t *data, uint32_t length) {
-        Tb710fuBattery *self = static_cast<Tb710fuBattery *>(context);
+        AppleSmartBattery *self = static_cast<AppleSmartBattery *>(context);
         IOSimpleLockLock(self->ringLock);
         if (self->ringCount < kRing && length <= kMessage) {
             auto &slot = self->ring[(self->ringHead + self->ringCount) % kRing];
@@ -212,7 +228,7 @@ class Tb710fuBattery : public IOPMPowerSource {
         }
     }
     static void ucsiAction(OSObject *owner, IOTimerEventSource *) {
-        Tb710fuBattery *self = OSDynamicCast(Tb710fuBattery, owner);
+        AppleSmartBattery *self = OSDynamicCast(AppleSmartBattery, owner);
         if (!self || !self->wasUp) return;
         if (self->ucsiPending) {
             self->ucsiPending = 0;
@@ -242,7 +258,7 @@ class Tb710fuBattery : public IOPMPowerSource {
             setSerial(const_cast<OSSymbol *>(serial));
             serial->release();
         }
-        OSDictionary *data = OSDictionary::withCapacity(6);
+        OSDictionary *data = OSDictionary::withCapacity(16);
         if (!data) return;
         auto put = [data](const char *key, int64_t value) {
             if (OSNumber *n = OSNumber::withNumber((unsigned long long)value, 32)) {data->setObject(key, n); n->release();}
@@ -252,7 +268,14 @@ class Tb710fuBattery : public IOPMPowerSource {
         if (s.cycles > 0) put("CycleCount", s.cycles);
         if (s.voltage_mv > 0) put("Voltage", s.voltage_mv);
         put("StateOfCharge", s.percent);
+        put("InstantAmperage", s.current_ma);
+        if (s.temperature_valid) put("Temperature", s.temperature);
+        if (s.raw_mah > 0) {put("RemainingCapacity", s.raw_mah); put("AppleRawCurrentCapacity", s.raw_mah);}
         if (s.full_mah > 0) {
+            put("FullChargeCapacity", s.full_mah);
+            put("MaxCapacity", s.full_mah);
+            put("NominalChargeCapacity", s.full_mah);
+            put("AppleRawMaxCapacity", s.full_mah);
             OSNumber *qmax = OSNumber::withNumber((unsigned long long)s.full_mah, 32);
             if (OSArray *cells = qmax ? OSArray::withObjects((const OSObject **)&qmax, 1) : nullptr) {
                 data->setObject("Qmax", cells);
@@ -261,7 +284,34 @@ class Tb710fuBattery : public IOPMPowerSource {
             OSSafeReleaseNULL(qmax);
         }
         if (const OSSymbol *key = OSSymbol::withCString("BatteryData")) {setPSProperty(key, data); key->release();}
+        if (pack) {
+            pack->setProperty("BatteryData", data);
+            bank->setProperty("BatteryData", data);
+        } else {
+            attachPack(data);
+        }
         data->release();
+    }
+    // One pack with one bank, as a single-pack Mac shows them; registered once, then only BatteryData changes.
+    void attachPack(OSDictionary *data) {
+        AppleSmartBatteryPack *p = OSTypeAlloc(AppleSmartBatteryPack);
+        AppleSmartBatteryBank *b = OSTypeAlloc(AppleSmartBatteryBank);
+        const bool ready = p && b && p->init() && b->init() &&
+            p->setProperty("Serial", kBatterySerial) && p->setProperty("ID", 0ull, 32) &&
+            p->setProperty("BankCount", 1ull, 32) && p->setProperty("BatteryData", data) &&
+            b->setProperty("ID", 0ull, 32) && b->setProperty("BatteryData", data) &&
+            p->attach(this);
+        if (ready && b->attach(p)) {
+            pack = p;
+            bank = b;
+            pack->registerService();
+            bank->registerService();
+            return;
+        }
+        if (ready) p->detach(this);
+        OSSafeReleaseNULL(p);
+        OSSafeReleaseNULL(b);
+        printf("TB710FU battery: AppleSmartBatteryPack did not attach\n");
     }
     void recordRaw() {
         static const int fields[7] = {BmCapacity, BmGauge1Remaining, BmGauge1Full, BmGauge2Remaining, BmGauge2Full, BmTemperature, BmCurrent};
@@ -369,7 +419,7 @@ class Tb710fuBattery : public IOPMPowerSource {
     }
 
     static void inboxAction(OSObject *owner, IOInterruptEventSource *, int) {
-        Tb710fuBattery *self = OSDynamicCast(Tb710fuBattery, owner);
+        AppleSmartBattery *self = OSDynamicCast(AppleSmartBattery, owner);
         if (!self || !self->link) return;
         if (__atomic_exchange_n(&self->channelChanged, 0u, __ATOMIC_ACQ_REL)) {
             const bool up = __atomic_load_n(&self->channelUp, __ATOMIC_ACQUIRE) != 0;
@@ -454,14 +504,14 @@ class Tb710fuBattery : public IOPMPowerSource {
         }
     }
     static void requestAction(OSObject *owner, IOTimerEventSource *) {
-        Tb710fuBattery *self = OSDynamicCast(Tb710fuBattery, owner);
+        AppleSmartBattery *self = OSDynamicCast(AppleSmartBattery, owner);
         if (!self || !self->wasUp) return;
         const uint32_t before = self->bm.cycles_done;
         tb710fu_battmgr_timeout(&self->bm);
         self->handle(self->bm.cycles_done != before ? BmCycleDone : BmAnswer);
     }
     static void refreshAction(OSObject *owner, IOTimerEventSource *sender) {
-        Tb710fuBattery *self = OSDynamicCast(Tb710fuBattery, owner);
+        AppleSmartBattery *self = OSDynamicCast(AppleSmartBattery, owner);
         if (!self || !self->wasUp) return;
         tb710fu_battmgr_refresh(&self->bm, ++self->refreshes % kSlowEvery == 0);
         self->handle(BmAnswer);
@@ -479,10 +529,10 @@ public:
         ucsiEnabled = enableUcsi != 0;
         loop = IOWorkLoop::workLoop();
         ringLock = IOSimpleLockAlloc();
-        inbox = IOInterruptEventSource::interruptEventSource(this, &Tb710fuBattery::inboxAction);
-        request = IOTimerEventSource::timerEventSource(this, &Tb710fuBattery::requestAction);
-        refresh = IOTimerEventSource::timerEventSource(this, &Tb710fuBattery::refreshAction);
-        ucsiTimer = IOTimerEventSource::timerEventSource(this, &Tb710fuBattery::ucsiAction);
+        inbox = IOInterruptEventSource::interruptEventSource(this, &AppleSmartBattery::inboxAction);
+        request = IOTimerEventSource::timerEventSource(this, &AppleSmartBattery::requestAction);
+        refresh = IOTimerEventSource::timerEventSource(this, &AppleSmartBattery::refreshAction);
+        ucsiTimer = IOTimerEventSource::timerEventSource(this, &AppleSmartBattery::ucsiAction);
         if (!loop || !ringLock || !inbox || !request || !refresh || !ucsiTimer ||
             loop->addEventSource(inbox) != kIOReturnSuccess || loop->addEventSource(request) != kIOReturnSuccess ||
             loop->addEventSource(refresh) != kIOReturnSuccess || loop->addEventSource(ucsiTimer) != kIOReturnSuccess)
@@ -493,7 +543,7 @@ public:
             native_battery_stats[0] = -1;
             return false;
         }
-        const Tb710fuPowerLinkClient client = {&Tb710fuBattery::linkState, &Tb710fuBattery::linkReceive};
+        const Tb710fuPowerLinkClient client = {&AppleSmartBattery::linkState, &AppleSmartBattery::linkReceive};
         link = tb710fu_power_link_acquire(kChannel, kMessage, 4, &client, this);
         if (!link) {
             printf("TB710FU battery: the ADSP transport is not running (add adsp=2); channel %s unread\n", kChannel);
@@ -505,7 +555,7 @@ public:
         return true;
     }
 };
-OSDefineMetaClassAndStructors(Tb710fuBattery, IOPMPowerSource)
+OSDefineMetaClassAndStructors(AppleSmartBattery, IOPMPowerSource)
 
 // Called by Macos27Services.cpp before postModLoad (the constructor below is deferred, like the AES class).
 extern "C" void tb710fu_battery_meta_init(void) __asm__("__GLOBAL__sub_I_Tb710fuBattery.cpp");
@@ -557,7 +607,7 @@ extern "C" void tb710fu_battery_start(void)
     __atomic_store_n(&gPowerSampleLock, IOSimpleLockAlloc(), __ATOMIC_RELEASE);
     tb710fu_smc_publish();
     survey();
-    Tb710fuBattery *battery = OSTypeAlloc(Tb710fuBattery);
+    AppleSmartBattery *battery = OSTypeAlloc(AppleSmartBattery);
     if (!battery || !battery->init() || !battery->attach(IOService::getPlatform())) {
         if (battery) battery->release();
         native_battery_stats[0] = -1;

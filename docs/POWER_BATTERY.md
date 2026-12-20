@@ -21,7 +21,7 @@ TB710FU has no direct AP-side fuel-gauge or charger ADC node; battery and USB-C 
 
 - **Property table (board-specific, from `qti_battery_charger.ko`)**: `status=0`, `present=2`, `capacity=4`, `volt_now=7`, `curr_now=9`, `chg_ctrl_lim=10`, `chg_ctrl_lim_max=11`, **`temp=12`**, `chg_counter=14`, `cycle_count=15`, `chg_full_design=16`, `chg_full=17`, `ttf_avg=19`, `tte_avg=20` (shifted by +1 vs SM8550 `sheng` from index 10 onward).
 - **Notifications**: `0x30`/`0x32`/`0x34` (property family), `0x80` (status), `0x81` (slow info refresh), `0x83` (charging state). Occasional `-110` (`ETIMEDOUT`) responses skip a single field without dropping the last valid charger state.
-- **UCSI**: Enabled alongside `battery=1` (disable with `tb710fu-ucsi=0`) for connector change refreshes and USB-C PD status (`ioreg -r -c Tb710fuBattery -w0`, CDC `power` command).
+- **UCSI**: Enabled alongside `battery=1` (disable with `tb710fu-ucsi=0`) for connector change refreshes and USB-C PD status (`ioreg -r -c AppleSmartBattery -w0`, CDC `power` command).
 
 ## 3. Package Layout & ADSP Addresses (`package/Tb710fuAdsp/`, `package/Tb710fuPower/`)
 
