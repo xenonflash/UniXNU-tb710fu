@@ -1,0 +1,40 @@
+--- a/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
++++ b/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm
+@@ -49295,6 +49295,37 @@
+     });
+ }
+ 
++// Runtime overrides for processes whose environment cannot be set (WindowServer runs under SIP-protected launchd).
++// Each line of /private/var/ngpu/etc/nm-env is "KEY=VALUE" (every process) or "process:KEY=VALUE" (only the process
++// whose getprogname() matches); '#' starts a comment. Existing environment variables win. Runs before the other
++// constructors, so the lazily cached getenv() switches in this driver see the values.
++__attribute__((constructor(101)))
++static void nm_v2_env_file_ctor(void) {
++    FILE *fp = fopen("/private/var/ngpu/etc/nm-env", "r");
++    if (!fp) return;
++    const char *self = getprogname();
++    char line[256];
++    while (fgets(line, sizeof(line), fp)) {
++        line[strcspn(line, "\r\n")] = '\0';
++        char *entry = line;
++        while (*entry == ' ' || *entry == '\t') entry++;
++        if (*entry == '\0' || *entry == '#') continue;
++        char *eq = strchr(entry, '=');
++        char *colon = strchr(entry, ':');
++        if (!eq) continue;
++        if (colon && colon < eq) {
++            *colon = '\0';
++            if (!self || strcmp(entry, self) != 0) continue;
++            entry = colon + 1;
++        }
++        *eq = '\0';
++        if (entry[0] != '\0' && setenv(entry, eq + 1, 0) == 0) {
++            fprintf(stderr, "[NM-V2] nm-env: %s=%s\n", entry, eq + 1);
++        }
++    }
++    fclose(fp);
++}
++
+ __attribute__((constructor))
+ static void nm_v2_high_fps_unlock_ctor(void) {
+     nm_v2_install_high_fps_unlock_once();
