@@ -22,9 +22,11 @@
 #include <IOKit/pwr_mgt/IOPM.h>
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
 #include <kern/clock.h>
+#include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSNumber.h>
+#include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
 #include <pexpert/device_tree.h>
 #include <pexpert/pexpert.h>
@@ -59,6 +61,10 @@ extern "C" {volatile int32_t native_battery_raw[10];}
 namespace {
 constexpr uint32_t kRequestMs = 2000, kRefreshMs = 60000, kSlowEvery = 10, kRing = 16, kMessage = 560;
 constexpr char kChannel[] = "PMIC_RTR_ADSP_APPS";
+// powerd keys its battery health record on the power source's "Serial" and refuses to evaluate health without one
+// ("Failed to validate battery health data ... serial=(null)"). The property reads used here carry no serial string,
+// so the pack gets a fixed one.
+constexpr char kBatterySerial[] = "F5D33520EV1Q4W7AB";
 static_assert(kMessage >= QCOM_UCSI_MAX_MESSAGE, "GLINK intents must hold UCSI 2.x");
 
 struct PowerSample {
@@ -229,6 +235,34 @@ class Tb710fuBattery : public IOPMPowerSource {
         if (symbol) setPSProperty(symbol, value ? kOSBooleanTrue : kOSBooleanFalse);
         OSSafeReleaseNULL(symbol);
     }
+    // The pack serial and the AppleSmartBattery "BatteryData" fields powerd's capacity monitor reads (Qmax is one
+    // entry per cell; the fuel gauge reports the pack's full charge capacity, so it is the single entry).
+    void publishBatteryData(const Tb710fuBatterySnapshot &s) {
+        if (const OSSymbol *serial = OSSymbol::withCString(kBatterySerial)) {
+            setSerial(const_cast<OSSymbol *>(serial));
+            serial->release();
+        }
+        OSDictionary *data = OSDictionary::withCapacity(6);
+        if (!data) return;
+        auto put = [data](const char *key, int64_t value) {
+            if (OSNumber *n = OSNumber::withNumber((unsigned long long)value, 32)) {data->setObject(key, n); n->release();}
+        };
+        if (OSString *serial = OSString::withCString(kBatterySerial)) {data->setObject("Serial", serial); serial->release();}
+        if (s.design_mah > 0) put("DesignCapacity", s.design_mah);
+        if (s.cycles > 0) put("CycleCount", s.cycles);
+        if (s.voltage_mv > 0) put("Voltage", s.voltage_mv);
+        put("StateOfCharge", s.percent);
+        if (s.full_mah > 0) {
+            OSNumber *qmax = OSNumber::withNumber((unsigned long long)s.full_mah, 32);
+            if (OSArray *cells = qmax ? OSArray::withObjects((const OSObject **)&qmax, 1) : nullptr) {
+                data->setObject("Qmax", cells);
+                cells->release();
+            }
+            OSSafeReleaseNULL(qmax);
+        }
+        if (const OSSymbol *key = OSSymbol::withCString("BatteryData")) {setPSProperty(key, data); key->release();}
+        data->release();
+    }
     void recordRaw() {
         static const int fields[7] = {BmCapacity, BmGauge1Remaining, BmGauge1Full, BmGauge2Remaining, BmGauge2Full, BmTemperature, BmCurrent};
         for (unsigned i = 0; i < 7; ++i) native_battery_raw[i] = (bm.valid >> fields[i]) & 1 ? bm.value[fields[i]] : -999999;
@@ -275,6 +309,7 @@ class Tb710fuBattery : public IOPMPowerSource {
         if (s.raw_mah > 0) number("AppleRawCurrentCapacity", s.raw_mah);
         if (s.full_mah > 0) {number("AppleRawMaxCapacity", s.full_mah); number("NominalChargeCapacity", s.full_mah);}
         if (s.design_mah > 0) number("DesignCapacity", s.design_mah);
+        publishBatteryData(s);
         if (s.ctrl_limit_ua > 0) number("ChargeControlLimit", s.ctrl_limit_ua / 1000);
         OSDictionary *adapter = OSDictionary::withCapacity(5);
         if (adapter) {
