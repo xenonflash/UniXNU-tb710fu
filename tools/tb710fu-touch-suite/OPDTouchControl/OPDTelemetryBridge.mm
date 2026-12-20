@@ -416,8 +416,8 @@ static const char *const kTsensNames[49] = {
             int32_t ns = 0; size_t nsSz = sizeof(ns);
             if (sysctlbyname("kern.tb710fu_no_sleep", &ns, &nsSz, NULL, 0) == 0) s.hallEnable = (ns == 0);
             s.rtcValid = YES;
-            // Read live battery telemetry from Tb710fuBattery (IOPMPowerSource)
-            io_service_t pwr = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("Tb710fuBattery"));
+            // Read live battery telemetry from AppleSmartBattery (IOPMPowerSource, package/Tb710fuPower/Tb710fuBattery.cpp)
+            io_service_t pwr = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
             if (pwr) {
                 CFMutableDictionaryRef props = NULL;
                 if (IORegistryEntryCreateCFProperties(pwr, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS && props) {
@@ -487,7 +487,7 @@ static const char *const kTsensNames[49] = {
                 };
                 addSub(@"display", @"DPU 144Hz 面板", 1,
                        [NSString stringWithFormat:@"3200×2000 @ %u Hz · 旋转 %d° · 背光 %u%%", s.dpuRefreshHz, s.displayRotDeg, s.blPct]);
-                addSub(@"battery", @"Tb710fuBattery", 2,
+                addSub(@"battery", @"AppleSmartBattery", 2,
                        [NSString stringWithFormat:@"%u%% · %d mV · %d mA · %.1f °C", s.socPct, s.vbatMv, s.ibatMa, s.batTempC]);
                 addSub(@"touch", @"Novatek NT36532 / HID", 3,
                        @"TB710FU Touchscreen (0x17ef:0x0001) + VirtualTrackpad (0x27c6:0x9969)");

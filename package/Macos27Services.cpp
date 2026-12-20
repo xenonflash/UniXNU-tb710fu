@@ -430,7 +430,7 @@ extern "C" void native_tb710fu_services_start(void)
         tb710fu_iris33_start();
     }
 
-    /* Battery: reads battery=1 boot-arg and registers Tb710fuBattery (IOPMPowerSource)
+    /* Battery: reads battery=1 boot-arg and registers AppleSmartBattery (IOPMPowerSource, Tb710fuBattery.cpp)
      * over the ADSP PMIC GLINK transport for lock-screen / menu-bar charge state. */
     if (tb710fu_battery_start) {
         tb710fu_battery_start();
