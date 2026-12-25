@@ -450,9 +450,12 @@ def build_native_metal_v2(
     if source_view.exists():
         shutil.rmtree(source_view)
     shutil.copytree(source, source_view, ignore=shutil.ignore_patterns(".git", "target"))
+    # source_view sits inside this repo's work tree; inside a repo, git apply resolves "diff --git"
+    # paths from the repo root and silently skips them as outside the cwd. Stop repo discovery here.
+    apply_env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(source_view.parent))
     for patch in patches:
-        run(["git", "apply", "--no-index", "--check", patch], cwd=source_view)
-        run(["git", "apply", "--no-index", patch], cwd=source_view)
+        run(["git", "apply", "--no-index", "--check", patch], cwd=source_view, env=apply_env)
+        run(["git", "apply", "--no-index", patch], cwd=source_view, env=apply_env)
     source = source_view
     objc_dir = source / "objc/NativeAdrenoMetalV2"
     pm4_dir = source / "cpp/pm4-a740"
