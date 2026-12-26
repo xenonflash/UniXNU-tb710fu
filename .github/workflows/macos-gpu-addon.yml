@@ -16,14 +16,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: tb710fu-macos-gpu-addon
+  group: tb710fu-macos-gpu-addon-mac15
   cancel-in-progress: false
 
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
   UNIXNU_COMMIT: 0c1bac3d51a3009dca1708b15a5198f4b43d057a
   MESA_COMMIT: 85fda3b36405bcaea8bffc64aa4f2651dc90770d
   GPU_ADDON_BUDGET: 12582912
@@ -31,7 +31,7 @@ env:
 jobs:
   gpu-addon:
     name: macos27 NativeMetal V2 (A750, zero Vulkan)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Check out TB710FU repo

@@ -10,19 +10,19 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tb710fu-macos-cloud
+  group: tb710fu-macos-cloud-mac15
   cancel-in-progress: false
 env:
   HOMEBREW_NO_AUTO_UPDATE: 1
   HOMEBREW_NO_INSTALL_CLEANUP: 1
   HOMEBREW_NO_ENV_HINTS: 1
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 defaults:
   run:
     shell: bash
 jobs:
   kernel:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Check out the private device project
