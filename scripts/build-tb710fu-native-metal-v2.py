@@ -85,6 +85,7 @@ DEVICE_NATIVE_METAL_PATCHES = (
     "patches/native-metal/0059-limit-debug-planner-stack.patch",
     "patches/native-metal/0060-clone-cached-binning-shader.patch",
     "patches/native-metal/0061-remove-unused-present-wrapper.patch",
+    "patches/native-metal/0062-runtime-env-override-file.patch",
 )
 
 DEVICE_MESA_COMPILER_PATCHES = (
