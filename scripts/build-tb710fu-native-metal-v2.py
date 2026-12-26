@@ -82,6 +82,7 @@ DEVICE_NATIVE_METAL_PATCHES = (
     "patches/native-metal/0056-a750-restore-cs-tex-coherency-and-ubwc-reuse-flag-init.patch",
     "patches/native-metal/0057-submit-diagnostics-opt-in.patch",
     "patches/native-metal/0058-protected-iosurface-id-import.patch",
+    "patches/native-metal/0059-runtime-env-override-file.patch",
 )
 
 DEVICE_MESA_COMPILER_PATCHES = (
